@@ -24,7 +24,7 @@ export async function GET(request: Request) {
     .select("user_id, role, display_name, created_at")
     .order("created_at", { ascending: false });
   if (profileError) {
-    console.error("Admin user list failed at profiles query", { code: profileError.code ?? "unknown", status: profileError.status ?? null });
+    console.error("Admin user list failed at profiles query", { code: profileError.code ?? "unknown" });
     return failure(500, `Daftar akun Auth terbaca, tetapi profil gagal dimuat (kode ${profileError.code ?? "tidak diketahui"}). Periksa tabel dan policy profiles.`);
   }
 
