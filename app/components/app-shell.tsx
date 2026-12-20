@@ -29,7 +29,7 @@ export function AppShell({ title, subtitle, children }: { title: string; subtitl
 
   useEffect(() => {
     if (!loading) return;
-    const timer = window.setTimeout(() => setShowSkeleton(true), 250);
+    const timer = window.setTimeout(() => setShowSkeleton(true), 800);
     return () => window.clearTimeout(timer);
   }, [loading]);
 
