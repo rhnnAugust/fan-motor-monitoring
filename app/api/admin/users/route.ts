@@ -13,11 +13,20 @@ export async function GET(request: Request) {
   const auth = await requireAdmin(request);
   if (!auth.ok) return failure(auth.status, auth.message);
 
-  const [{ data: profiles, error: profileError }, { data: authData, error: authError }] = await Promise.all([
-    auth.context.client.from("profiles").select("user_id, role, display_name, created_at").order("created_at", { ascending: false }),
-    auth.context.client.auth.admin.listUsers({ page: 1, perPage: 1000 }),
-  ]);
-  if (profileError || authError) return failure(500, "Daftar akun gagal dimuat.");
+  const { data: authData, error: authError } = await auth.context.client.auth.admin.listUsers({ page: 1, perPage: 1000 });
+  if (authError) {
+    console.error("Admin user list failed at Auth Admin", { code: authError.code ?? "unknown", status: authError.status ?? null });
+    return failure(500, `Daftar akun gagal dimuat dari Supabase Auth (kode ${authError.code ?? "tidak diketahui"}). Periksa secret key server di Vercel.`);
+  }
+
+  const { data: profiles, error: profileError } = await auth.context.client
+    .from("profiles")
+    .select("user_id, role, display_name, created_at")
+    .order("created_at", { ascending: false });
+  if (profileError) {
+    console.error("Admin user list failed at profiles query", { code: profileError.code ?? "unknown", status: profileError.status ?? null });
+    return failure(500, `Daftar akun Auth terbaca, tetapi profil gagal dimuat (kode ${profileError.code ?? "tidak diketahui"}). Periksa tabel dan policy profiles.`);
+  }
 
   const profileMap = new Map((profiles ?? []).map((profile) => [profile.user_id, profile]));
   const users = authData.users.filter(account => profileMap.get(account.id)?.role !== "device").map((account) => {
