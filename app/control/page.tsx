@@ -17,7 +17,7 @@ const presets: Record<Exclude<Mode, "manual">, Point[]> = {
 const defaults: Config = { mode: "manual", manual_fan_speed_pct: 0, manual_motor_speed_pct: 0, fan_enabled: false, motor_enabled: false, temperature_curve: { points: presets.fast }, revision: 0 };
 
 function AnimatedEquipment({ fan, active, speed }: { fan: boolean; active: boolean; speed: number }) {
-  return <span className={`control-equipment-icon ${active ? "spinning" : ""}`} style={{ "--spin-duration": `${Math.max(.36, 2.5 - speed / 60)}s` } as React.CSSProperties}><Icon name={fan ? "fan" : "motor"} size={26} /></span>;
+  return <span className={`control-equipment-icon ${active && speed > 0 ? "spinning" : ""}`} style={{ "--spin-duration": `${Math.max(.28, 3 - speed / 38)}s`, "--vibration-distance": `${0.6 + speed / 100 * 1.3}px` } as React.CSSProperties}><Icon name={fan ? "fan" : "motor"} size={26} /></span>;
 }
 
 function Curve({ points, mode }: { points: Point[]; mode: Mode }) {
@@ -37,17 +37,19 @@ export default function ControlPage() {
   const [state, setState] = useState<DeviceState | null>(null);
   const [now, setNow] = useState(0);
   const [loaded, setLoaded] = useState(demoMode);
+  const [loadError, setLoadError] = useState("");
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState("");
   const [editCurve, setEditCurve] = useState(false);
 
   const load = useCallback(async () => {
     if (demoMode || !supabase) return;
-    const [{ data: configData, error: configError }, { data: deviceData }] = await Promise.all([
+    const [{ data: configData, error: configError }, { data: deviceData, error: stateError }] = await Promise.all([
       supabase.from("device_config").select("*").eq("device_id", "motor-main").maybeSingle(),
       supabase.from("device_state").select("fan_on, fan_speed_pct, motor_on, motor_speed_pct, applied_config_revision, received_at").eq("device_id", "motor-main").maybeSingle(),
     ]);
-    if (configData && !configError) setConfig(configData as Config);
+    if (configError || stateError) setLoadError("Konfigurasi atau status belum dapat dimuat. Periksa koneksi dan izin Supabase.");
+    else { setLoadError(""); if (configData) setConfig(configData as Config); }
     setState(deviceData as DeviceState | null);
     setLoaded(true);
   }, [demoMode]);
@@ -97,7 +99,8 @@ export default function ControlPage() {
 
   return <AppShell title="Kontrol perangkat" subtitle="Atur cara kipas dan motor bekerja.">
     {!isAdmin && <div className="read-only-note">Akun viewer hanya dapat melihat status. Hubungi admin untuk mengubah konfigurasi.</div>}
-    {!loaded && <div className="inline-loading">Memuat konfigurasi perangkat…</div>}
+    {!loaded && <div className="control-skeleton" aria-label="Memuat kontrol"><i/><span/><b/></div>}
+    {loadError && <div className="inline-notice error" role="alert"><span>{loadError}</span><button type="button" className="quiet-button" onClick={() => { setLoaded(false); void load(); }}>Coba lagi</button></div>}
     <section className="control-mode-section">
       <div className="section-heading"><div><h2>Respons kipas</h2><p>Pilih kontrol manual atau kurva otomatis berdasarkan suhu motor.</p></div></div>
       <div className="mode-options" role="group" aria-label="Mode kontrol kipas">
@@ -123,7 +126,7 @@ export default function ControlPage() {
         </article>
       </div>
     </section>
-    <section className="save-control-bar"><div><strong>{acknowledged ? "ESP32 sudah menerapkan konfigurasi" : "Konfigurasi belum dikonfirmasi perangkat"}</strong><span>{demoMode ? "Mode simulasi tidak mengirim perintah ke hardware." : "Status diterapkan menunggu ESP32 memperbarui applied_config_revision."}</span></div><button type="button" className="primary-button" onClick={save} disabled={!isAdmin || saving || !loaded}>{saving ? "Menyimpan…" : "Simpan konfigurasi"}</button></section>
+    <section className="save-control-bar"><div><strong>{acknowledged ? "ESP32 sudah menerapkan konfigurasi" : "Konfigurasi belum dikonfirmasi perangkat"}</strong><span>{demoMode ? "Mode simulasi tidak mengirim perintah ke hardware." : "Status diterapkan menunggu ESP32 memperbarui applied_config_revision."}</span></div><button type="button" className="primary-button" onClick={save} disabled={!isAdmin || saving || !loaded || Boolean(loadError)}>{saving ? "Menyimpan…" : "Simpan konfigurasi"}</button></section>
     {notice && <div className="inline-notice" role="status">{notice}</div>}
   </AppShell>;
 }

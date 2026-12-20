@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@/app/components/ui-icon";
+import { useSessionState } from "@/app/components/session-provider";
 import { supabase } from "@/lib/supabase/client";
 
 export type UserRole = "admin" | "viewer";
@@ -17,52 +18,32 @@ const navigation: { href: string; label: string; icon: IconName; adminOnly?: boo
 ];
 
 export function useAppUser() {
-  const router = useRouter();
-  const demoMode = process.env.NEXT_PUBLIC_DEMO_MODE === "true";
-  const [loading, setLoading] = useState(!demoMode);
-  const [user, setUser] = useState<AppUser | null>(demoMode ? { id: "demo", role: "admin", displayName: "Admin demo", email: "" } : null);
-
-  useEffect(() => {
-    if (demoMode) return;
-    if (!supabase) {
-      router.replace("/login?error=configuration");
-      return;
-    }
-    let active = true;
-    void (async () => {
-      const { data: { user: authUser }, error } = await supabase.auth.getUser();
-      if (!active) return;
-      if (error || !authUser) {
-        router.replace("/login");
-        return;
-      }
-      const { data: profile } = await supabase.from("profiles").select("role, display_name").eq("user_id", authUser.id).maybeSingle();
-      if (!active) return;
-      if (!profile || (profile.role !== "admin" && profile.role !== "viewer")) {
-        await supabase.auth.signOut();
-        router.replace("/login?error=profile");
-        return;
-      }
-      setUser({ id: authUser.id, role: profile.role, displayName: profile.display_name || authUser.email || "Pengguna", email: authUser.email || "" });
-      setLoading(false);
-    })();
-    return () => { active = false; };
-  }, [demoMode, router]);
-
-  return { loading, user, demoMode };
+  return useSessionState();
 }
 
 export function AppShell({ title, subtitle, children }: { title: string; subtitle: string; children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const { loading, user, demoMode } = useAppUser();
+  const [showSkeleton, setShowSkeleton] = useState(false);
+
+  useEffect(() => {
+    if (!loading) return;
+    const timer = window.setTimeout(() => setShowSkeleton(true), 250);
+    return () => window.clearTimeout(timer);
+  }, [loading]);
+
+  useEffect(() => {
+    if (!loading && !user && !demoMode) router.replace(supabase ? "/login" : "/login?error=configuration");
+  }, [demoMode, loading, router, user]);
 
   async function signOut() {
     if (!demoMode && supabase) await supabase.auth.signOut();
     router.replace("/login");
   }
 
-  if (loading || !user) return <main className="shell-loading" aria-live="polite">Memeriksa sesi…</main>;
+  if (loading) return showSkeleton ? <main className="console-shell" aria-busy="true" aria-label="Memuat ruang kontrol"><aside className="console-sidebar"><div className="skeleton-shape skeleton-brand"/><div className="skeleton-shape skeleton-device"/><div className="skeleton-shape skeleton-nav"/><div className="skeleton-shape skeleton-nav"/><div className="skeleton-shape skeleton-nav"/></aside><section className="console-main"><header className="console-topbar"/><div className="console-content"><div className="skeleton-shape skeleton-heading"/><div className="skeleton-metric-grid">{[0, 1, 2].map(item => <div className="skeleton-shape skeleton-metric" key={item}/>)}</div><div className="skeleton-shape skeleton-wide-panel"/></div></section></main> : <main className="shell-wait" aria-busy="true" aria-label="Memuat akun" />;
+  if (!user) return <main className="shell-loading" aria-live="polite">Membuka halaman masuk…</main>;
 
   return (
     <main className="console-shell">

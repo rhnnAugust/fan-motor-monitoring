@@ -14,21 +14,21 @@ export async function GET(request: Request) {
   if (!auth.ok) return failure(auth.status, auth.message);
 
   const [{ data: profiles, error: profileError }, { data: authData, error: authError }] = await Promise.all([
-    auth.context.client.from("profiles").select("user_id, role, display_name, created_at").in("role", ["admin", "viewer"]).order("created_at", { ascending: false }),
+    auth.context.client.from("profiles").select("user_id, role, display_name, created_at").order("created_at", { ascending: false }),
     auth.context.client.auth.admin.listUsers({ page: 1, perPage: 1000 }),
   ]);
   if (profileError || authError) return failure(500, "Daftar akun gagal dimuat.");
 
-  const authUsers = new Map(authData.users.map((user) => [user.id, user]));
-  const users = (profiles ?? []).map((profile) => {
-    const account = authUsers.get(profile.user_id);
+  const profileMap = new Map((profiles ?? []).map((profile) => [profile.user_id, profile]));
+  const users = authData.users.filter(account => profileMap.get(account.id)?.role !== "device").map((account) => {
+    const profile = profileMap.get(account.id);
     const bannedUntil = account?.banned_until ?? null;
     return {
-      id: profile.user_id,
+      id: account.id,
       email: account?.email ?? "Email tidak tersedia",
-      role: profile.role as Role,
-      displayName: profile.display_name ?? "",
-      createdAt: profile.created_at,
+      role: profile?.role === "admin" || profile?.role === "viewer" ? profile.role as Role : null,
+      displayName: profile?.display_name ?? "",
+      createdAt: profile?.created_at ?? account.created_at,
       lastSignInAt: account?.last_sign_in_at ?? null,
       suspended: Boolean(bannedUntil && new Date(bannedUntil).getTime() > Date.now()),
     };
@@ -92,10 +92,12 @@ export async function PATCH(request: Request) {
 
   const { data: target, error: targetError } = await auth.context.client
     .from("profiles").select("user_id, role").eq("user_id", userId).maybeSingle();
-  if (targetError || !target) return failure(404, "Akun tidak ditemukan.");
-  if (target.role === "device") return failure(403, "Akun perangkat tidak dapat dikelola dari panel ini.");
+  if (targetError) return failure(500, "Profil akun gagal dibaca.");
+  const { data: authAccount, error: authAccountError } = await auth.context.client.auth.admin.getUserById(userId);
+  if (authAccountError || !authAccount.user) return failure(404, "Akun Auth tidak ditemukan.");
+  if (target?.role === "device") return failure(403, "Akun perangkat tidak dapat dikelola dari panel ini.");
 
-  const removingAdmin = target.role === "admin" && (role === "viewer" || suspended === true);
+  const removingAdmin = target?.role === "admin" && (role === "viewer" || suspended === true);
   if (removingAdmin) {
     const { count, error: countError } = await auth.context.client
       .from("profiles").select("user_id", { count: "exact", head: true }).eq("role", "admin");
@@ -108,7 +110,11 @@ export async function PATCH(request: Request) {
     if (role !== undefined) updates.role = role;
     if (displayName !== undefined) updates.display_name = displayName.trim() || null;
     updates.updated_at = new Date().toISOString();
-    const { error } = await auth.context.client.from("profiles").update(updates).eq("user_id", userId);
+    const { error } = target
+      ? await auth.context.client.from("profiles").update(updates).eq("user_id", userId)
+      : role === undefined
+        ? { error: new Error("Akun ini belum memiliki role. Pilih Viewer atau Admin terlebih dahulu.") }
+        : await auth.context.client.from("profiles").insert({ user_id: userId, role, display_name: displayName?.trim() || null });
     if (error) return failure(500, "Profil akun gagal diperbarui.");
   }
 

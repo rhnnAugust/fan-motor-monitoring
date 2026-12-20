@@ -6,7 +6,7 @@ import { AppShell, useAppUser, type UserRole } from "@/app/components/app-shell"
 import { Icon } from "@/app/components/ui-icon";
 import { supabase } from "@/lib/supabase/client";
 
-type ManagedUser = { id: string; email: string; role: UserRole; displayName: string; createdAt: string; lastSignInAt: string | null; suspended: boolean };
+type ManagedUser = { id: string; email: string; role: UserRole | null; displayName: string; createdAt: string; lastSignInAt: string | null; suspended: boolean };
 type Draft = { role: UserRole; displayName: string };
 
 export default function UsersAdminPage() {
@@ -42,7 +42,7 @@ export default function UsersAdminPage() {
       const result = await request("GET");
       const nextUsers = result.users as ManagedUser[];
       setUsers(nextUsers);
-      setDrafts(Object.fromEntries(nextUsers.map(account => [account.id, { role: account.role, displayName: account.displayName }])));
+      setDrafts(Object.fromEntries(nextUsers.map(account => [account.id, { role: account.role ?? "viewer", displayName: account.displayName }])));
       setError("");
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Daftar akun gagal dimuat."); }
     finally { setLoading(false); }
@@ -87,7 +87,7 @@ export default function UsersAdminPage() {
 
   return <AppShell title="Pengguna" subtitle="Buat akun dan atur akses ke perangkat.">
     <div className="users-intro"><span><Icon name="users" size={20} /></span><p>Admin menentukan role dan password awal. Bagikan kredensial lewat kanal pribadi, bukan melalui halaman atau catatan publik.</p></div>
-    <section className="user-create-panel">
+    <section className="user-create-panel" id="new-account">
       <div className="section-heading"><div><h2>Buat akun</h2><p>Berikan akses admin untuk mengelola perangkat atau viewer untuk membaca status.</p></div></div>
       <form className="user-create-form" onSubmit={createUser}>
         <label>Nama tampilan<input value={displayName} onChange={event => setDisplayName(event.target.value)} maxLength={80} autoComplete="name" placeholder="Nama pengguna" required disabled={creating} /></label>
@@ -100,14 +100,14 @@ export default function UsersAdminPage() {
     </section>
     <section className="users-list-section">
       <div className="section-heading"><div><h2>Akun terdaftar</h2><p>{users.length} akun memiliki akses aplikasi.</p></div><button className="quiet-button" type="button" onClick={() => { setLoading(true); void loadUsers(); }} disabled={loading}>{loading ? "Memuat…" : "Muat ulang"}</button></div>
-      {loading ? <div className="inline-loading">Memuat daftar akun…</div> : error && users.length === 0 ? <div className="users-empty error" role="alert">{error}</div> : users.length === 0 ? <div className="users-empty">Belum ada akun aplikasi.</div> : <div className="users-table-wrap"><table className="users-table"><thead><tr><th>Akun</th><th>Peran</th><th>Status</th><th>Masuk terakhir</th><th>Aksi</th></tr></thead><tbody>{users.map(account => {
-        const draft = drafts[account.id] ?? { role: account.role, displayName: account.displayName };
+      {loading ? <div className="users-table-skeleton" aria-label="Memuat daftar akun">{[0, 1, 2].map(row => <div className="users-skeleton-row" key={row}><i/><span/><span/><b/></div>)}</div> : error && users.length === 0 ? <div className="users-empty error" role="alert"><p>{error}</p><button type="button" className="quiet-button" onClick={() => { setLoading(true); void loadUsers(); }}>Coba lagi</button></div> : users.length === 0 ? <div className="users-empty"><div><strong>Belum ada akun aplikasi</strong><p>Akun Auth belum terhubung ke role aplikasi. Buat akun baru atau pulihkan role melalui formulir di atas.</p><button type="button" className="quiet-button" onClick={() => document.getElementById("new-account")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Buat akun pertama</button></div></div> : <div className="users-table-wrap"><table className="users-table"><thead><tr><th>Akun</th><th>Peran</th><th>Status</th><th>Masuk terakhir</th><th>Aksi</th></tr></thead><tbody>{users.map(account => {
+        const draft = drafts[account.id] ?? { role: account.role ?? "viewer", displayName: account.displayName };
         return <tr key={account.id}>
           <td><div className="user-table-name"><span className="user-table-avatar">{(draft.displayName || account.email)[0].toUpperCase()}</span><span><input className="user-name-edit" aria-label={`Nama ${account.email}`} value={draft.displayName} placeholder="Nama tampilan" onChange={event => setDrafts(current => ({ ...current, [account.id]: { ...draft, displayName: event.target.value } }))} /><small>{account.email}</small></span></div></td>
           <td><select aria-label={`Peran ${account.email}`} value={draft.role} onChange={event => setDrafts(current => ({ ...current, [account.id]: { ...draft, role: event.target.value as UserRole } }))} disabled={pendingId === account.id}><option value="viewer">Viewer</option><option value="admin">Admin</option></select></td>
-          <td><span className={`user-status ${account.suspended ? "suspended" : "active"}`}><i />{account.suspended ? "Nonaktif" : "Aktif"}</span></td>
+          <td><span className={`user-status ${account.suspended ? "suspended" : account.role ? "active" : "unassigned"}`}><i />{account.suspended ? "Nonaktif" : account.role ? "Aktif" : "Belum diberi akses"}</span></td>
           <td>{account.lastSignInAt ? new Date(account.lastSignInAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "Belum masuk"}</td>
-          <td><div className="user-row-actions"><button type="button" className="quiet-button" disabled={pendingId === account.id || draft.role === account.role && draft.displayName === account.displayName} onClick={() => void saveUser(account)}>{pendingId === account.id ? "Menyimpan…" : "Simpan"}</button><button type="button" className="user-suspend-button" disabled={pendingId === account.id || account.id === user?.id} onClick={() => void toggleSuspended(account)}>{account.suspended ? "Aktifkan" : "Nonaktifkan"}</button></div></td>
+          <td><div className="user-row-actions"><button type="button" className="quiet-button" disabled={pendingId === account.id || draft.role === account.role && draft.displayName === account.displayName} onClick={() => void saveUser(account)}>{pendingId === account.id ? "Menyimpan…" : account.role ? "Simpan" : "Beri akses"}</button><button type="button" className="user-suspend-button" disabled={pendingId === account.id || account.id === user?.id || !account.role} onClick={() => void toggleSuspended(account)}>{account.suspended ? "Aktifkan" : "Nonaktifkan"}</button></div></td>
         </tr>;
       })}</tbody></table></div>}
     </section>

@@ -20,8 +20,9 @@ type DeviceState = {
 };
 
 function ActivityIcon({ name, active, speed }: { name: "fan" | "motor"; active: boolean; speed: number }) {
-  const duration = `${Math.max(0.36, 2.5 - speed / 60)}s`;
-  return <span className={`activity-icon ${name} ${active ? "spinning" : ""}`} style={{ "--spin-duration": duration } as React.CSSProperties}><Icon name={name} size={27} /></span>;
+  const duration = `${Math.max(0.28, 3 - speed / 38)}s`;
+  const vibration = `${0.6 + speed / 100 * 1.3}px`;
+  return <span className={`activity-icon ${name} ${active && speed > 0 ? "spinning" : ""}`} style={{ "--spin-duration": duration, "--vibration-distance": vibration } as React.CSSProperties}><Icon name={name} size={27} /></span>;
 }
 
 function Metric({ label, value, unit, name, note }: { label: string; value: string; unit?: string; name: "temperature" | "humidity" | "vibration"; note: string }) {
@@ -63,7 +64,8 @@ export default function Dashboard() {
 
   return <AppShell title="Ringkasan" subtitle="Kondisi motor dan kipas saat ini.">
     <section className={`device-status-panel ${online ? "online" : "offline"}`} aria-live="polite">
-      <div className="device-status-main"><span className="device-status-led" /><div><strong>{demoMode ? "Simulasi aktif" : online ? "Perangkat online" : "Perangkat offline"}</strong><span>{loadError ? "Gagal membaca device_state. Periksa schema dan izin Supabase." : updatedText}</span></div></div>
+      <div className="device-status-main"><span className="device-status-led" /><div><strong>{loadError ? "Status tidak tersedia" : demoMode ? "Simulasi aktif" : online ? "Perangkat online" : "Perangkat offline"}</strong><span>{loadError ? "Gagal membaca status perangkat." : updatedText}</span></div></div>
+      {loadError && <button type="button" className="quiet-button status-retry" onClick={() => void load()}>Coba lagi</button>}
       <span className="device-status-connection"><span />ESP32 <span className="connection-separator">·</span> Wi-Fi</span>
     </section>
 
