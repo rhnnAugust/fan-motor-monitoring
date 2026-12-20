@@ -8,7 +8,7 @@ import { supabase } from "@/lib/supabase/client";
 type Mode = "manual" | "slow" | "fast" | "ultra";
 type Point = { temperature: number; speed: number };
 type Config = { mode: Mode; manual_fan_speed_pct: number; manual_motor_speed_pct: number; fan_enabled: boolean; motor_enabled: boolean; temperature_curve: { points: Point[] }; revision: number };
-type DeviceState = { fan_on: boolean; fan_speed_pct: number; motor_on: boolean; motor_speed_pct: number; applied_config_revision: number; received_at: string };
+type DeviceState = { fan_on: boolean; fan_speed_pct: number; motor_on: boolean; motor_speed_pct: number; temperature_c: number | null; applied_config_revision: number; received_at: string };
 const presets: Record<Exclude<Mode, "manual">, Point[]> = {
   slow: [{ temperature: 30, speed: 0 }, { temperature: 42, speed: 22 }, { temperature: 51, speed: 43 }, { temperature: 63, speed: 69 }, { temperature: 75, speed: 88 }, { temperature: 90, speed: 100 }],
   fast: [{ temperature: 30, speed: 0 }, { temperature: 42, speed: 38 }, { temperature: 51, speed: 64 }, { temperature: 63, speed: 83 }, { temperature: 75, speed: 96 }, { temperature: 90, speed: 100 }],
@@ -30,6 +30,19 @@ function Curve({ points, mode }: { points: Point[]; mode: Mode }) {
   </svg>;
 }
 
+function curveSpeedAt(points: Point[], temperature: number | null) {
+  if (temperature === null || points.length === 0) return null;
+  if (temperature <= points[0].temperature) return points[0].speed;
+  for (let index = 1; index < points.length; index++) {
+    const right = points[index]; const left = points[index - 1];
+    if (temperature <= right.temperature) {
+      const ratio = (temperature - left.temperature) / (right.temperature - left.temperature || 1);
+      return Math.round(left.speed + ratio * (right.speed - left.speed));
+    }
+  }
+  return points[points.length - 1].speed;
+}
+
 export default function ControlPage() {
   const { demoMode, user } = useAppUser();
   const isAdmin = demoMode || user?.role === "admin";
@@ -46,7 +59,7 @@ export default function ControlPage() {
     if (demoMode || !supabase) return;
     const [{ data: configData, error: configError }, { data: deviceData, error: stateError }] = await Promise.all([
       supabase.from("device_config").select("*").eq("device_id", "motor-main").maybeSingle(),
-      supabase.from("device_state").select("fan_on, fan_speed_pct, motor_on, motor_speed_pct, applied_config_revision, received_at").eq("device_id", "motor-main").maybeSingle(),
+      supabase.from("device_state").select("fan_on, fan_speed_pct, motor_on, motor_speed_pct, temperature_c, applied_config_revision, received_at").eq("device_id", "motor-main").maybeSingle(),
     ]);
     if (configError || stateError) setLoadError("Konfigurasi atau status belum dapat dimuat. Periksa koneksi dan izin Supabase.");
     else { setLoadError(""); if (configData) setConfig(configData as Config); }
@@ -95,7 +108,17 @@ export default function ControlPage() {
 
   const acknowledged = state && config.revision > 0 && state.applied_config_revision >= config.revision;
   const deviceOnline = demoMode || Boolean(state && now > 0 && now - new Date(state.received_at).getTime() < 15000);
+  const actualFeedbackAvailable = Boolean(deviceOnline && state && config.revision > 0 && state.applied_config_revision >= config.revision);
   const points = config.temperature_curve.points?.length ? config.temperature_curve.points : defaults.temperature_curve.points;
+  const freshTemperature = deviceOnline ? state?.temperature_c ?? (demoMode ? 39.6 : null) : null;
+  const automaticFanTarget = curveSpeedAt(points, freshTemperature);
+  const fanTargetSpeed = config.mode === "manual" ? config.manual_fan_speed_pct : automaticFanTarget;
+  const fanVisualSpeed = actualFeedbackAvailable && state ? state.fan_speed_pct : fanTargetSpeed ?? 0;
+  const motorVisualSpeed = actualFeedbackAvailable && state ? state.motor_speed_pct : config.manual_motor_speed_pct;
+  const fanVisualActive = actualFeedbackAvailable && state ? state.fan_on && state.fan_speed_pct > 0 : config.fan_enabled && (fanTargetSpeed ?? 0) > 0;
+  const motorVisualActive = actualFeedbackAvailable && state ? state.motor_on && state.motor_speed_pct > 0 : config.motor_enabled && config.manual_motor_speed_pct > 0;
+  const fanVisualCaption = actualFeedbackAvailable && state ? state.fan_on ? `Aktual · ${state.fan_speed_pct}%` : "Aktual · mati" : config.mode !== "manual" && fanTargetSpeed === null ? "Menunggu suhu motor" : config.fan_enabled ? `Preview target · ${fanTargetSpeed ?? 0}%` : "Target · mati";
+  const motorVisualCaption = actualFeedbackAvailable && state ? state.motor_on ? `Aktual · ${state.motor_speed_pct}%` : "Aktual · mati" : config.motor_enabled ? `Preview target · ${config.manual_motor_speed_pct}%` : "Target · mati";
 
   return <AppShell title="Kontrol perangkat" subtitle="Atur cara kipas dan motor bekerja.">
     {!isAdmin && <div className="read-only-note">Akun viewer hanya dapat melihat status. Hubungi admin untuk mengubah konfigurasi.</div>}
@@ -113,6 +136,15 @@ export default function ControlPage() {
         <Curve points={points} mode={config.mode} />
         {editCurve && <div className="curve-point-list">{points.map((point, index) => <div className="curve-point-row" key={index}><label>Suhu titik {index + 1}<input type="number" min="30" max="90" value={point.temperature} disabled={!isAdmin} onChange={event => { const next = [...points]; next[index] = { ...point, temperature: Number(event.target.value) }; update({ temperature_curve: { points: next } }); }} /><span>°C</span></label><label>Kecepatan kipas <strong>{point.speed}%</strong><input type="range" min="0" max="100" value={point.speed} disabled={!isAdmin} onChange={event => { const next = [...points]; next[index] = { ...point, speed: Number(event.target.value) }; update({ temperature_curve: { points: next } }); }} /></label></div>)}</div>}
       </div>}
+    </section>
+
+    <section className="output-visualization-section">
+      <div className="section-heading"><div><h2>Visual output</h2><p>Putaran mengikuti target konfigurasi atau feedback aktual perangkat.</p></div></div>
+      <div className="output-visualization-grid">
+        <article className="output-visualization-card"><div className="visualization-motion-area"><span className={`visualization-device fan ${fanVisualActive ? "active" : ""}`} style={{ "--spin-duration": `${Math.max(.28, 3 - fanVisualSpeed / 38)}s` } as React.CSSProperties}><Icon name="fan" size={76}/></span><span className={`visualization-led ${fanVisualActive ? "active" : ""}`} /></div><div className="visualization-copy"><div><h3>Kipas pendingin</h3><span className={`visualization-state ${actualFeedbackAvailable ? "actual" : "target"}`}>{actualFeedbackAvailable ? "Aktual" : "Preview target"}</span></div><p>{fanVisualCaption}</p><div className="visualization-speed"><strong>{fanVisualSpeed}<span>%</span></strong><div><i style={{ width: `${fanVisualSpeed}%` }} /></div></div></div></article>
+        <article className="output-visualization-card"><div className="visualization-motion-area"><span className={`visualization-device motor ${motorVisualActive ? "active" : ""}`} style={{ "--spin-duration": `${Math.max(.28, 1.1 - motorVisualSpeed / 130)}s`, "--vibration-distance": `${.6 + motorVisualSpeed / 100 * 1.5}px` } as React.CSSProperties}><Icon name="motor" size={70}/></span><span className={`visualization-led ${motorVisualActive ? "active" : ""}`} /></div><div className="visualization-copy"><div><h3>Motor getar</h3><span className={`visualization-state ${actualFeedbackAvailable ? "actual" : "target"}`}>{actualFeedbackAvailable ? "Aktual" : "Preview target"}</span></div><p>{motorVisualCaption}</p><div className="visualization-speed"><strong>{motorVisualSpeed}<span>%</span></strong><div><i style={{ width: `${motorVisualSpeed}%` }} /></div></div></div></article>
+      </div>
+      {!actualFeedbackAvailable && !demoMode && <p className="visualization-note">Animasi menunjukkan target konfigurasi. Gerakan fisik belum dikonfirmasi ESP32; feedback aktual tampil setelah applied_config_revision diperbarui.</p>}
     </section>
 
     <section className="actuator-section">
