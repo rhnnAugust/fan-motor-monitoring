@@ -1,0 +1,10 @@
+node_modules/
+.next/
+.env*
+!.env.example
+work/
+.yarn/cache/
+.yarn/install-state.gz
+.yarn/build-state.yml
+*.tsbuildinfo
+AGENTS.md
