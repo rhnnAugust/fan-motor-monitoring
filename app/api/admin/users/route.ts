@@ -78,7 +78,8 @@ export async function POST(request: Request) {
   });
   if (profileError) {
     await auth.context.client.auth.admin.deleteUser(created.user.id);
-    return failure(500, "Akun dibuat tetapi profil gagal disimpan. Pembuatan akun dibatalkan.");
+    console.error("Admin account profile insert failed", { code: profileError.code ?? "unknown" });
+    return failure(500, `Profil akun gagal disimpan (kode ${profileError.code ?? "tidak diketahui"}). Akun Auth dibatalkan; periksa grant service_role pada tabel profiles.`);
   }
   return NextResponse.json({ id: created.user.id, email: created.user.email }, { status: 201 });
 }
