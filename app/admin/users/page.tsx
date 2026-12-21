@@ -7,6 +7,7 @@ import { Icon } from "@/app/components/ui-icon";
 import { supabase } from "@/lib/supabase/client";
 
 type ManagedUser = { id: string; email: string; role: UserRole | null; displayName: string; createdAt: string; lastSignInAt: string | null; suspended: boolean };
+type CreateRole = UserRole | "device";
 type Draft = { role: UserRole; displayName: string };
 
 export default function UsersAdminPage() {
@@ -21,7 +22,7 @@ export default function UsersAdminPage() {
   const [email, setEmail] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<UserRole>("viewer");
+  const [role, setRole] = useState<CreateRole>("viewer");
   const [creating, setCreating] = useState(false);
 
   useEffect(() => { if (!demoMode && user?.role === "viewer") router.replace("/"); }, [demoMode, router, user]);
@@ -59,7 +60,7 @@ export default function UsersAdminPage() {
     event.preventDefault(); setError(""); setSuccess(""); setCreating(true);
     try {
       await request("POST", { email: email.trim(), password, displayName, role });
-      setSuccess(`Akun ${email.trim()} berhasil dibuat.`); setEmail(""); setPassword(""); setDisplayName(""); setRole("viewer");
+      setSuccess(role === "device" ? `Akun perangkat ${email.trim()} berhasil dibuat. Simpan email dan password ini untuk konfigurasi ESP8266.` : `Akun ${email.trim()} berhasil dibuat.`); setEmail(""); setPassword(""); setDisplayName(""); setRole("viewer");
       await loadUsers();
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Akun gagal dibuat."); }
     finally { setCreating(false); }
@@ -93,7 +94,7 @@ export default function UsersAdminPage() {
         <label>Nama tampilan<input value={displayName} onChange={event => setDisplayName(event.target.value)} maxLength={80} autoComplete="name" placeholder="Nama pengguna" required disabled={creating} /></label>
         <label>Email<input type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" placeholder="nama@contoh.com" required disabled={creating} /></label>
         <label>Password awal<input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password" minLength={10} placeholder="Minimal 10 karakter" required disabled={creating} /></label>
-        <label>Peran<select value={role} onChange={event => setRole(event.target.value as UserRole)} disabled={creating}><option value="viewer">Viewer · hanya melihat</option><option value="admin">Admin · mengelola</option></select></label>
+        <label>Peran<select value={role} onChange={event => setRole(event.target.value as CreateRole)} disabled={creating}><option value="viewer">Viewer · hanya melihat</option><option value="admin">Admin · mengelola</option><option value="device">Device · untuk ESP8266</option></select></label>
         <button type="submit" className="primary-button create-user-button" disabled={creating || demoMode}>{creating ? "Membuat akun…" : "Buat akun"}</button>
       </form>
       <p className="user-form-help">Akun dikonfirmasi agar dapat langsung masuk. Jangan gunakan password yang sama dengan akun pribadi.</p>

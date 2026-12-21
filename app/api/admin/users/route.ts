@@ -3,7 +3,7 @@ import { requireAdmin } from "@/lib/supabase/admin-server";
 
 export const runtime = "nodejs";
 
-type Role = "admin" | "viewer";
+type Role = "admin" | "viewer" | "device";
 
 function failure(status: number, message: string) {
   return NextResponse.json({ error: message }, { status });
@@ -61,7 +61,7 @@ export async function POST(request: Request) {
   const role = input.role;
   if (!email || !/^\S+@\S+\.\S+$/.test(email)) return failure(400, "Masukkan email yang valid.");
   if (password.length < 10) return failure(400, "Password minimal 10 karakter.");
-  if (role !== "admin" && role !== "viewer") return failure(400, "Role akun tidak valid.");
+  if (role !== "admin" && role !== "viewer" && role !== "device") return failure(400, "Role akun tidak valid.");
   if (displayName.length > 80) return failure(400, "Nama maksimal 80 karakter.");
 
   const { data: created, error: createError } = await auth.context.client.auth.admin.createUser({
