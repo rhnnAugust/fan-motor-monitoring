@@ -17,6 +17,8 @@ Rotor Console is a Vercel-hosted Next.js dashboard for one ESP32-connected motor
 - Fan modes: manual and automatic slow/fast/ultra profiles, with an admin-configurable temperature curve.
 - If connectivity drops in automatic mode, the agreed behavior is to keep the last speed and show offline status.
 - Owner has provided an MPU6050 Arduino sample that reads acceleration and its onboard temperature, plus an I2C scanner. It does not yet provide a complete device protocol or control implementation.
+- Owner later provided `NanoTUBES.ino` and `WEMOSTubes.ino` (both provisional). Nano currently uses AHTX0 humidity/temperature and MPU6050, RS485 via SoftwareSerial (RX 10, TX 11, DE 4), and motor PWM on pin 5. Its vibration value is currently `abs(acceleration magnitude - 9.81)`, a simple instantaneous indicator, not a validated RMS metric. It sends semicolon-separated `TEMP=...;HUM=...;VIB=...;PWM=...` when it receives `PWM=...`.
+- Wemos sketch currently targets ESP8266, uses ESP8266WebServer and SoftwareSerial RS485 (D6/D7, DE D5), sends `PWM=<target>` about every 700 ms, then parses sensor fields and exposes `/data` and `/set` on a local web server. This is not yet the agreed cloud protocol and may change. Do not treat it as ESP32 or wire it into app APIs as final until the owner confirms the board and protocol. Never copy Wi-Fi credentials from the sketch into app files, docs, or commits.
 - Keep the app suitable for Vercel and low-cost Supabase use.
 
 ## UI/UX and anti-slop requirements
