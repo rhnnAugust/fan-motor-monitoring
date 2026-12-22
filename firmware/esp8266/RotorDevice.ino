@@ -8,6 +8,9 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <WiFiClientSecureBearSSL.h>
+#include <CertStoreBearSSL.h>
+#include <LittleFS.h>
+#include <time.h>
 #include <SoftwareSerial.h>
 #include <ArduinoJson.h>
 
@@ -26,6 +29,7 @@ constexpr unsigned long LOGIN_INTERVAL_MS = 45UL * 60UL * 1000UL;
 
 SoftwareSerial rs485(RS485_RX, RS485_TX);
 BearSSL::WiFiClientSecure tls;
+BearSSL::CertStore certStore;
 String accessToken;
 unsigned long lastCloud = 0;
 unsigned long lastLogin = 0;
@@ -134,11 +138,18 @@ void cloudCycle() {
 void setup() {
   Serial.begin(115200); rs485.begin(9600); rs485.setTimeout(250);
   pinMode(RS485_DE, OUTPUT); digitalWrite(RS485_DE, LOW);
-  tls.setInsecure(); // TODO: replace with validated root CA before production use.
   WiFi.mode(WIFI_STA); WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   Serial.print("Connecting Wi-Fi");
   while (WiFi.status() != WL_CONNECTED) { delay(500); Serial.print('.'); }
   Serial.println(); Serial.println(WiFi.localIP());
+  configTime(0, 0, "pool.ntp.org", "time.nist.gov");
+  time_t now = time(nullptr);
+  while (now < 8 * 3600 * 2) { delay(500); now = time(nullptr); }
+  if (!LittleFS.begin()) { Serial.println("LittleFS mount failed; stopping without TLS trust store"); while (true) delay(1000); }
+  int certCount = certStore.initCertStore(LittleFS, PSTR("/certs.idx"), PSTR("/certs.ar"));
+  if (certCount <= 0) { Serial.println("No CA bundle. Upload certs.ar to LittleFS before using cloud bridge."); while (true) delay(1000); }
+  tls.setCertStore(&certStore);
+  Serial.printf("TLS CA store loaded: %d certificates\n", certCount);
 }
 
 void loop() {
