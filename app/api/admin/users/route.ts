@@ -10,9 +10,9 @@ export async function GET(request: Request) {
   if (!auth.ok) return fail(auth.status, auth.message);
   try {
     const result = await adminAuth!.listUsers(1000);
-    const users = result.users.filter(account => account.customClaims?.role !== "device").map(account => ({
+    const users = result.users.map(account => ({
       id: account.uid, email: account.email ?? "Email tidak tersedia",
-      role: account.customClaims?.role === "admin" || account.customClaims?.role === "viewer" ? account.customClaims.role as Role : null,
+      role: account.customClaims?.role === "admin" || account.customClaims?.role === "viewer" || account.customClaims?.role === "device" ? account.customClaims.role as Role : null,
       displayName: account.displayName ?? "", createdAt: account.metadata.creationTime,
       lastSignInAt: account.metadata.lastSignInTime || null, suspended: account.disabled,
     }));
@@ -45,16 +45,15 @@ export async function POST(request: Request) {
 export async function PATCH(request: Request) {
   const auth = await requireFirebaseAdmin(request);
   if (!auth.ok) return fail(auth.status, auth.message);
-  let input: { userId?: string; role?: "admin" | "viewer"; displayName?: string; suspended?: boolean };
+  let input: { userId?: string; role?: Role; displayName?: string; suspended?: boolean };
   try { input = await request.json(); } catch { return fail(400, "Perubahan akun tidak valid."); }
   const { userId, role, displayName, suspended } = input;
   if (!userId || userId === auth.uid && suspended) return fail(400, "Admin tidak dapat menonaktifkan akunnya sendiri.");
-  if (role !== undefined && role !== "admin" && role !== "viewer") return fail(400, "Role akun tidak valid.");
+  if (role !== undefined && role !== "admin" && role !== "viewer" && role !== "device") return fail(400, "Role akun tidak valid.");
   if (displayName !== undefined && displayName.trim().length > 80) return fail(400, "Nama maksimal 80 karakter.");
   if (suspended !== undefined && typeof suspended !== "boolean") return fail(400, "Status akun tidak valid.");
   try {
     const target = await adminAuth!.getUser(userId);
-    if (target.customClaims?.role === "device") return fail(403, "Akun perangkat tidak dapat dikelola dari panel ini.");
     const removingAdmin = target.customClaims?.role === "admin" && (role === "viewer" || suspended === true);
     if (removingAdmin) {
       const all = await adminAuth!.listUsers(1000);

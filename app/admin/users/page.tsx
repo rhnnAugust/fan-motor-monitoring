@@ -6,9 +6,10 @@ import { AppShell, useAppUser, type UserRole } from "@/app/components/app-shell"
 import { Icon } from "@/app/components/ui-icon";
 import { firebaseAuth } from "@/lib/firebase/client";
 
-type ManagedUser = { id: string; email: string; role: UserRole | null; displayName: string; createdAt: string; lastSignInAt: string | null; suspended: boolean };
-type CreateRole = UserRole | "device";
-type Draft = { role: UserRole; displayName: string };
+type ManagedRole = UserRole | "device";
+type ManagedUser = { id: string; email: string; role: ManagedRole | null; displayName: string; createdAt: string; lastSignInAt: string | null; suspended: boolean };
+type CreateRole = ManagedRole;
+type Draft = { role: ManagedRole; displayName: string };
 
 export default function UsersAdminPage() {
   const router = useRouter();
@@ -104,7 +105,7 @@ export default function UsersAdminPage() {
         const draft = drafts[account.id] ?? { role: account.role ?? "viewer", displayName: account.displayName };
         return <tr key={account.id}>
           <td><div className="user-table-name"><span className="user-table-avatar">{(draft.displayName || account.email)[0].toUpperCase()}</span><span><input className="user-name-edit" aria-label={`Nama ${account.email}`} value={draft.displayName} placeholder="Nama tampilan" onChange={event => setDrafts(current => ({ ...current, [account.id]: { ...draft, displayName: event.target.value } }))} /><small>{account.email}</small></span></div></td>
-          <td><select aria-label={`Peran ${account.email}`} value={draft.role} onChange={event => setDrafts(current => ({ ...current, [account.id]: { ...draft, role: event.target.value as UserRole } }))} disabled={pendingId === account.id}><option value="viewer">Viewer</option><option value="admin">Admin</option></select></td>
+          <td><select aria-label={`Peran ${account.email}`} value={draft.role} onChange={event => setDrafts(current => ({ ...current, [account.id]: { ...draft, role: event.target.value as ManagedRole } }))} disabled={pendingId === account.id}><option value="viewer">Viewer</option><option value="admin">Admin</option><option value="device">Device · ESP8266</option></select></td>
           <td><span className={`user-status ${account.suspended ? "suspended" : account.role ? "active" : "unassigned"}`}><i />{account.suspended ? "Nonaktif" : account.role ? "Aktif" : "Belum diberi akses"}</span></td>
           <td>{account.lastSignInAt ? new Date(account.lastSignInAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" }) : "Belum masuk"}</td>
           <td><div className="user-row-actions"><button type="button" className="quiet-button" disabled={pendingId === account.id || draft.role === account.role && draft.displayName === account.displayName} onClick={() => void saveUser(account)}>{pendingId === account.id ? "Menyimpan…" : account.role ? "Simpan" : "Beri akses"}</button><button type="button" className="user-suspend-button" disabled={pendingId === account.id || account.id === user?.id || !account.role} onClick={() => void toggleSuspended(account)}>{account.suspended ? "Aktifkan" : "Nonaktifkan"}</button></div></td>
