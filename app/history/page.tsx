@@ -6,13 +6,11 @@ import { Icon } from "@/app/components/ui-icon";
 import { onValue, ref } from "firebase/database";
 import { firebaseDatabase } from "@/lib/firebase/client";
 
-type Sample = { id: number | string; sampled_at: string; temperature_c: number | null; humidity_pct: number | null; vibration_value: number | null; vibration_unit: string | null; fan_speed_pct: number; motor_speed_pct: number };
-type MetricKey = "temperature_c" | "humidity_pct" | "vibration_value" | "fan_speed_pct" | "motor_speed_pct";
+type Sample = { id: number | string; sampled_at: string; temperature_c: number | null; vibration_value: number | null; vibration_unit: string | null; motor_speed_pct: number };
+type MetricKey = "temperature_c" | "vibration_value" | "motor_speed_pct";
 const metrics: { key: MetricKey; label: string; unit: string; color: string }[] = [
   { key: "temperature_c", label: "Suhu motor", unit: "°C", color: "#527a53" },
-  { key: "humidity_pct", label: "Kelembapan", unit: "%", color: "#557d8d" },
   { key: "vibration_value", label: "Getaran", unit: "", color: "#b47a42" },
-  { key: "fan_speed_pct", label: "Kecepatan kipas", unit: "%", color: "#66875d" },
   { key: "motor_speed_pct", label: "Kecepatan motor", unit: "%", color: "#9b6558" },
 ];
 

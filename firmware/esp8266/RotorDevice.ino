@@ -1,8 +1,8 @@
 /*
   Firebase bridge for Wemos D1 mini / ESP8266 + MAX485.
   Needs ESP8266 core, ArduinoJson 7, and LittleFS CA store (/certs.idx,/certs.ar).
-  Nano line protocol: receive PWM=<0..255>; send TEMP=<C>;HUM=<pct>;VIB=<m/s2>;PWM=<0..255>.
-  Fan output stays off until a fan driver and Nano pin are defined.
+  Nano line protocol: receive PWM=<0..255>; send TEMP=<C>;VIB=<m/s2>;PWM=<0..255>.
+  Fan is on/off in the dashboard but stays off until a fan driver and output pin are defined.
 */
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
@@ -28,7 +28,7 @@ BearSSL::WiFiClientSecure tls;
 BearSSL::CertStore certStore;
 String idToken, refreshToken;
 unsigned long lastCloud = 0, lastTokenRefresh = 0;
-float temperatureC = NAN, humidityPct = NAN, vibration = NAN;
+float temperatureC = NAN, vibration = NAN;
 int motorPwm = 0, motorSpeedPct = 0;
 bool motorOn = false;
 unsigned long revisionApplied = 0;
@@ -69,18 +69,6 @@ bool renewDeviceToken() {
   lastTokenRefresh = millis(); return idToken.length() > 0;
 }
 
-float curveAt(JsonArray points, float temp) {
-  if (points.isNull() || points.size() == 0) return 0;
-  float t0 = points[0]["temperature"] | 30.0f, s0 = points[0]["speed"] | 0.0f;
-  if (temp <= t0) return s0;
-  for (JsonObject p : points) {
-    float t1 = p["temperature"] | t0, s1 = p["speed"] | s0;
-    if (temp <= t1 && t1 > t0) return s0 + (temp - t0) * (s1 - s0) / (t1 - t0);
-    t0 = t1; s0 = s1;
-  }
-  return s0;
-}
-
 void sendPwmToNano(int pwm) {
   digitalWrite(RS485_DE, HIGH); delay(3);
   rs485.print("PWM="); rs485.println(constrain(pwm, 0, 255)); rs485.flush();
@@ -88,7 +76,6 @@ void sendPwmToNano(int pwm) {
   String line = rs485.readStringUntil('\n'); line.trim();
   if (!line.length()) return;
   int p = line.indexOf("TEMP="); if (p >= 0) temperatureC = line.substring(p + 5).toFloat();
-  p = line.indexOf("HUM="); if (p >= 0) humidityPct = line.substring(p + 4).toFloat();
   p = line.indexOf("VIB="); if (p >= 0) vibration = line.substring(p + 4).toFloat();
   p = line.indexOf("PWM="); if (p >= 0) motorPwm = line.substring(p + 4).toInt();
 }
@@ -112,14 +99,7 @@ void cloudCycle() {
   if (!readConfig(configDoc)) return;
   JsonObject config = configDoc.as<JsonObject>();
   bool motorEnabled = config["motor_enabled"] | false;
-  bool fanEnabled = config["fan_enabled"] | false;
-  String mode = config["mode"] | "manual";
   int targetMotor = motorEnabled ? (config["manual_motor_speed_pct"] | 0) : 0;
-  int targetFan = fanEnabled ? (config["manual_fan_speed_pct"] | 0) : 0;
-  if (mode != "manual" && fanEnabled && !isnan(temperatureC)) {
-    targetFan = constrain((int)round(curveAt(config["temperature_curve"]["points"].as<JsonArray>(), temperatureC)), 0, 100);
-  }
-
   // Hardware design currently maps only the motor PWM to the Nano.
   sendPwmToNano(motorEnabled ? map(targetMotor, 0, 100, 0, 255) : 0);
   motorOn = motorPwm > 0; motorSpeedPct = map(motorPwm, 0, 255, 0, 100);
@@ -127,9 +107,8 @@ void cloudCycle() {
 
   JsonDocument state;
   state["device_id"] = "motor-main"; state["motor_on"] = motorOn; state["motor_speed_pct"] = motorSpeedPct;
-  state["fan_on"] = false; state["fan_speed_pct"] = 0;
+  state["fan_on"] = false;
   if (isnan(temperatureC)) state["temperature_c"] = nullptr; else state["temperature_c"] = temperatureC;
-  if (isnan(humidityPct)) state["humidity_pct"] = nullptr; else state["humidity_pct"] = humidityPct;
   if (isnan(vibration)) state["vibration_value"] = nullptr; else state["vibration_value"] = vibration;
   state["vibration_unit"] = "m/s2_indicator"; state["applied_config_revision"] = revisionApplied;
   state["received_at"] = utcTimestamp();
@@ -137,7 +116,6 @@ void cloudCycle() {
   if (!httpRequest("PUT", dbUrl("/device/state"), payload, response)) return;
   state["sampled_at"] = utcTimestamp(); serializeJson(state, payload);
   httpRequest("POST", dbUrl("/telemetry"), payload, response);
-  (void)targetFan;
 }
 
 void setup() {
