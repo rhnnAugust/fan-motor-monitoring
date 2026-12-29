@@ -21,12 +21,15 @@ export default function LoginPage() {
     try {
       const credential = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
       let token = await getIdTokenResult(credential.user, true);
+      let bootstrapError = "Role akun belum diatur di Firebase.";
       if (token.claims.role !== "admin" && token.claims.role !== "viewer") {
         const bootstrap = await fetch("/api/auth/bootstrap", { method: "POST", headers: { Authorization: `Bearer ${token.token}` } });
+        const bootstrapResult = await bootstrap.json().catch(() => ({})) as { error?: string };
         if (bootstrap.ok) token = await getIdTokenResult(credential.user, true);
+        else if (bootstrapResult.error) bootstrapError = bootstrapResult.error;
       }
       if (token.claims.role !== "admin" && token.claims.role !== "viewer") {
-        await signOut(firebaseAuth); setError("Akun Firebase berhasil masuk, tetapi role belum diatur. Admin perlu menyelesaikan bootstrap Firebase."); return;
+        await signOut(firebaseAuth); setError(`Akun Firebase berhasil masuk, tetapi bootstrap admin gagal: ${bootstrapError}`); return;
       }
       router.replace("/");
     } catch (cause) {
