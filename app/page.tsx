@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell, useAppUser } from "@/app/components/app-shell";
 import { Icon } from "@/app/components/ui-icon";
-import { supabase } from "@/lib/supabase/client";
+import { onValue, ref } from "firebase/database";
+import { firebaseDatabase } from "@/lib/firebase/client";
 
 type DeviceState = {
   device_id: string;
@@ -35,23 +36,12 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState(false);
   const [now, setNow] = useState(0);
 
-  const load = useCallback(async () => {
-    if (demoMode || !supabase) return;
-    const { data, error } = await supabase.from("device_state").select("*").eq("device_id", "motor-main").maybeSingle();
-    if (error) setLoadError(true);
-    else { setLoadError(false); setState(data as DeviceState | null); }
-  }, [demoMode]);
-
   useEffect(() => {
-    if (demoMode) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- fetches and synchronizes remote device state after mount.
-    void load();
-    const channel = supabase?.channel("overview-device-state")
-      .on("postgres_changes", { event: "*", schema: "public", table: "device_state", filter: "device_id=eq.motor-main" }, payload => setState(payload.new as DeviceState))
-      .subscribe();
+    if (demoMode || !firebaseDatabase) return;
+    const unsubscribe = onValue(ref(firebaseDatabase, "device/state"), snapshot => { setState(snapshot.exists() ? snapshot.val() as DeviceState : null); setLoadError(false); }, () => setLoadError(true));
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => { if (channel && supabase) void supabase.removeChannel(channel); window.clearInterval(timer); };
-  }, [demoMode, load]);
+    return () => { unsubscribe(); window.clearInterval(timer); };
+  }, [demoMode]);
 
   const displayed = demoMode ? {
     temperature_c: 39.6, humidity_pct: 48, vibration_value: 0.18, vibration_unit: "g",
@@ -65,8 +55,8 @@ export default function Dashboard() {
   return <AppShell title="Ringkasan" subtitle="Kondisi motor dan kipas saat ini.">
     <section className={`device-status-panel ${online ? "online" : "offline"}`} aria-live="polite">
       <div className="device-status-main"><span className="device-status-led" /><div><strong>{loadError ? "Status tidak tersedia" : demoMode ? "Simulasi aktif" : online ? "Perangkat online" : "Perangkat offline"}</strong><span>{loadError ? "Gagal membaca status perangkat." : updatedText}</span></div></div>
-      {loadError && <button type="button" className="quiet-button status-retry" onClick={() => void load()}>Coba lagi</button>}
-      <span className="device-status-connection"><span />ESP32 <span className="connection-separator">·</span> Wi-Fi</span>
+      {loadError && <span className="quiet-button status-retry">Periksa koneksi Firebase</span>}
+      <span className="device-status-connection"><span />ESP8266 <span className="connection-separator">·</span> Wi-Fi</span>
     </section>
 
     <section className="overview-metrics" aria-label="Pembacaan sensor terakhir">
@@ -81,7 +71,7 @@ export default function Dashboard() {
         <article className="output-card"><div className="output-card-main"><ActivityIcon name="fan" active={Boolean(displayed?.fan_on && online)} speed={displayed?.fan_speed_pct ?? 0} /><div><h3>Kipas pendingin</h3><p>{displayed?.fan_on ? "Berjalan" : "Mati"}</p></div></div><div className="output-reading"><strong>{displayed?.fan_on ? displayed?.fan_speed_pct : 0}<span>%</span></strong><span>kecepatan</span></div></article>
         <article className="output-card"><div className="output-card-main"><ActivityIcon name="motor" active={Boolean(displayed?.motor_on && online)} speed={displayed?.motor_speed_pct ?? 0} /><div><h3>Motor getar</h3><p>{displayed?.motor_on ? "Berjalan" : "Mati"}</p></div></div><div className="output-reading"><strong>{displayed?.motor_on ? displayed?.motor_speed_pct : 0}<span>%</span></strong><span>kecepatan</span></div></article>
       </div>
-      {!online && !demoMode && <p className="offline-note"><Icon name="alert" size={17} /> Nilai yang tampil adalah pembacaan terakhir. Kipas dan motor mempertahankan kondisi terakhir saat ESP32 offline.</p>}
+      {!online && !demoMode && <p className="offline-note"><Icon name="alert" size={17} /> Nilai yang tampil adalah pembacaan terakhir. Kipas dan motor mempertahankan kondisi terakhir saat ESP8266 offline.</p>}
     </section>
 
     <section className="overview-next-grid">

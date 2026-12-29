@@ -1,32 +1,37 @@
 # Rotor Console
 
-Dashboard monitoring dan kontrol untuk satu motor dan kipas pendingin.
+Dashboard monitoring dan kontrol satu motor dan kipas dengan Firebase Authentication dan Realtime Database.
+
+## Konfigurasi Firebase
+
+1. Aktifkan Email/Password di Firebase Authentication dan buat Realtime Database di region Singapore.
+2. Daftarkan web app, lalu isi seluruh `NEXT_PUBLIC_FIREBASE_*` dari Firebase web config.
+3. Terapkan `database.rules.json` di Firebase Realtime Database → Rules.
+4. Buat service account dari Firebase Project Settings → Service accounts. Simpan JSON sebagai `FIREBASE_SERVICE_ACCOUNT_JSON` di Vercel (server-only, jangan commit atau kirim lewat chat).
+5. Buat akun admin pertama lewat Firebase Authentication → Users, lalu set `FIREBASE_BOOTSTRAP_EMAIL` ke email tersebut. Login satu kali di website untuk memberi custom claim admin. Setelah itu hapus `FIREBASE_BOOTSTRAP_EMAIL` dari Vercel dan redeploy.
+6. Admin membuat akun viewer/device berikutnya dari panel Pengguna.
+
+Nilai web config Firebase adalah konfigurasi publik. Service account JSON adalah rahasia server. Jangan masukkan JSON service account ke environment `NEXT_PUBLIC_*`.
 
 ## Menjalankan lokal
 
-Gunakan Node.js aktif di terminal dan dependency di `node_modules`:
+Copy `.env.example` ke `.env.local`, isi konfigurasi Firebase publik dan server, lalu jalankan:
 
 ```powershell
-npm run dev
+yarn install
+yarn dev
 ```
 
-Tambahkan `.env.local` berdasarkan `.env.example`. Mode demo tidak mengirim perubahan ke perangkat.
+Mode demo hanya simulasi; ia tidak mengubah Firebase atau hardware.
 
-## Supabase
+## Jalur data
 
-1. Jalankan migration di `supabase/migrations` sekali pada Supabase project.
-2. Buat akun awal di Supabase Auth dan tambahkan role admin di `public.profiles`.
-3. Matikan pendaftaran publik melalui pengaturan Auth setelah akun admin dibuat.
-4. Tambahkan `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, dan `NEXT_PUBLIC_DEMO_MODE=false` pada Vercel.
-5. Untuk panel Pengguna, tambahkan `SUPABASE_SECRET_KEY` sebagai server-only environment variable di Vercel. Jangan gunakan prefix `NEXT_PUBLIC_`.
+- `/device/config`: konfigurasi output dan kurva fan dari admin.
+- `/device/state`: status terakhir yang ditulis akun device.
+- `/telemetry/{pushId}`: riwayat telemetri realtime.
+- Peran disimpan sebagai Firebase Auth custom claim `role` (`admin`, `viewer`, `device`).
+- ESP8266 melakukan Firebase Auth REST dan Realtime Database REST setiap 10 detik. Saat offline, output hardware bertahan pada nilai terakhir.
 
-Panel Pengguna memvalidasi bearer session dan role admin pada server sebelum menjalankan Supabase Auth Admin API. Admin dapat membuat akun, mengatur role, mengganti nama tampilan, dan menonaktifkan atau memulihkan akses. Aplikasi tidak menyediakan pendaftaran publik.
+Bridge `firmware/esp8266/RotorDevice.ino` masih mengendalikan motor melalui Nano. Kipas belum dapat digerakkan sampai pin/driver fan ditentukan di hardware, dan Nano belum mengirim data getaran/kelembapan terverifikasi. Isi Wi-Fi, Firebase web API key, akun device, dan password di sketch sebelum upload; jangan commit kredensial pribadi.
 
-## Data perangkat
-
-- Supabase Realtime menyegarkan status perangkat pada dashboard.
-- Riwayat sensor dibaca dari `telemetry_history` dan disegarkan setiap 15 detik.
-- Kontrol menyimpan revisi konfigurasi pada `device_config`. UI menunggu `applied_config_revision` dari ESP32 sebelum menandai perubahan diterapkan.
-- Protokol Arduino Nano ↔ ESP32, pemetaan sensor, serta HTTPS untuk membaca konfigurasi masih memerlukan firmware ESP32.
-
-Jangan commit `.env.local`, Supabase secret key, atau kredensial perangkat.
+Supabase migrations dan sketch Nano lama dipertahankan sebagai arsip transisi. Aplikasi web aktif menggunakan Firebase.

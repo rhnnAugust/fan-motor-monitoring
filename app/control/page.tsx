@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { AppShell, useAppUser } from "@/app/components/app-shell";
 import { Icon } from "@/app/components/ui-icon";
-import { supabase } from "@/lib/supabase/client";
+import { onValue, ref, update as updateDatabase } from "firebase/database";
+import { firebaseDatabase } from "@/lib/firebase/client";
 
 type Mode = "manual" | "slow" | "fast" | "ultra";
 type Point = { temperature: number; speed: number };
@@ -55,27 +56,14 @@ export default function ControlPage() {
   const [notice, setNotice] = useState("");
   const [editCurve, setEditCurve] = useState(false);
 
-  const load = useCallback(async () => {
-    if (demoMode || !supabase) return;
-    const [{ data: configData, error: configError }, { data: deviceData, error: stateError }] = await Promise.all([
-      supabase.from("device_config").select("*").eq("device_id", "motor-main").maybeSingle(),
-      supabase.from("device_state").select("fan_on, fan_speed_pct, motor_on, motor_speed_pct, temperature_c, applied_config_revision, received_at").eq("device_id", "motor-main").maybeSingle(),
-    ]);
-    if (configError || stateError) setLoadError("Konfigurasi atau status belum dapat dimuat. Periksa koneksi dan izin Supabase.");
-    else { setLoadError(""); if (configData) setConfig(configData as Config); }
-    setState(deviceData as DeviceState | null);
-    setLoaded(true);
-  }, [demoMode]);
-
   useEffect(() => {
-    if (demoMode) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- loads Supabase config after route mount.
-    void load();
-    const configChannel = supabase?.channel("control-device-config").on("postgres_changes", { event: "*", schema: "public", table: "device_config", filter: "device_id=eq.motor-main" }, payload => setConfig(payload.new as Config)).subscribe();
-    const stateChannel = supabase?.channel("control-device-state").on("postgres_changes", { event: "*", schema: "public", table: "device_state", filter: "device_id=eq.motor-main" }, payload => setState(payload.new as DeviceState)).subscribe();
+    if (demoMode || !firebaseDatabase) return;
+    let configReady = false; let stateReady = false;
+    const configUnsub = onValue(ref(firebaseDatabase, "device/config"), snapshot => { if (snapshot.exists()) setConfig({ ...defaults, ...snapshot.val() } as Config); configReady = true; if (stateReady) setLoaded(true); setLoadError(""); }, () => { setLoadError("Konfigurasi Firebase belum dapat dimuat. Periksa Database Rules."); setLoaded(true); });
+    const stateUnsub = onValue(ref(firebaseDatabase, "device/state"), snapshot => { setState(snapshot.exists() ? snapshot.val() as DeviceState : null); stateReady = true; if (configReady) setLoaded(true); }, () => { setLoadError("Status perangkat belum dapat dimuat dari Firebase."); setLoaded(true); });
     const freshnessTimer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => { if (supabase && configChannel) void supabase.removeChannel(configChannel); if (supabase && stateChannel) void supabase.removeChannel(stateChannel); window.clearInterval(freshnessTimer); };
-  }, [demoMode, load]);
+    return () => { configUnsub(); stateUnsub(); window.clearInterval(freshnessTimer); };
+  }, [demoMode]);
 
   function update(next: Partial<Config>) { setConfig(current => ({ ...current, ...next })); setNotice(""); }
   async function save() {
@@ -86,11 +74,10 @@ export default function ControlPage() {
         setNotice("Periksa kembali kurva: suhu harus naik berurutan pada rentang 30–90 °C."); return;
       }
     }
-    if (demoMode || !supabase) { setNotice("Perubahan tersimpan pada simulasi."); return; }
+    if (demoMode || !firebaseDatabase) { setNotice("Firebase belum dikonfigurasi."); return; }
     setSaving(true);
-    const { data: { user: authUser } } = await supabase.auth.getUser();
     const nextRevision = config.revision + 1;
-    const { error } = await supabase.from("device_config").update({
+    try { await updateDatabase(ref(firebaseDatabase, "device/config"), {
       mode: config.mode,
       manual_fan_speed_pct: config.manual_fan_speed_pct,
       manual_motor_speed_pct: config.manual_motor_speed_pct,
@@ -98,12 +85,10 @@ export default function ControlPage() {
       motor_enabled: config.motor_enabled,
       temperature_curve: config.temperature_curve,
       revision: nextRevision,
-      updated_by: authUser?.id,
       updated_at: new Date().toISOString(),
-    }).eq("device_id", "motor-main");
-    setSaving(false);
-    if (error) setNotice("Perubahan gagal disimpan. Cek koneksi atau izin admin.");
-    else { setConfig(current => ({ ...current, revision: nextRevision })); setNotice(`Konfigurasi r${nextRevision} tersimpan. Menunggu ESP32 menerapkannya.`); }
+    }); setConfig(current => ({ ...current, revision: nextRevision })); setNotice(`Konfigurasi r${nextRevision} tersimpan. Menunggu ESP8266 menerapkannya.`); }
+    catch { setNotice("Perubahan gagal disimpan. Periksa Firebase Database Rules dan koneksi."); }
+    finally { setSaving(false); }
   }
 
   const acknowledged = state && config.revision > 0 && state.applied_config_revision >= config.revision;
@@ -123,7 +108,7 @@ export default function ControlPage() {
   return <AppShell title="Kontrol perangkat" subtitle="Atur cara kipas dan motor bekerja.">
     {!isAdmin && <div className="read-only-note">Akun viewer hanya dapat melihat status. Hubungi admin untuk mengubah konfigurasi.</div>}
     {!loaded && <div className="control-skeleton" aria-label="Memuat kontrol"><i/><span/><b/></div>}
-    {loadError && <div className="inline-notice error" role="alert"><span>{loadError}</span><button type="button" className="quiet-button" onClick={() => { setLoaded(false); void load(); }}>Coba lagi</button></div>}
+    {loadError && <div className="inline-notice error" role="alert"><span>{loadError}</span></div>}
     <section className="control-mode-section">
       <div className="section-heading"><div><h2>Respons kipas</h2><p>Pilih kontrol manual atau kurva otomatis berdasarkan suhu motor.</p></div></div>
       <div className="mode-options" role="group" aria-label="Mode kontrol kipas">
@@ -144,7 +129,7 @@ export default function ControlPage() {
         <article className="output-visualization-card fan-card"><div className="visualization-motion-area"><span className="visualization-grille"/><span className={`visualization-device fan ${fanVisualActive ? "active" : ""}`} style={{ "--spin-duration": `${Math.max(.28, 3 - fanVisualSpeed / 38)}s` } as React.CSSProperties}><Icon name="fan" size={112}/></span><span className={`visualization-led ${fanVisualActive ? "active" : ""}`} /></div><div className="visualization-copy"><div><h3>Kipas pendingin</h3><span className={`visualization-state ${actualFeedbackAvailable ? "actual" : "target"}`}>{actualFeedbackAvailable ? "Aktual" : "Preview target"}</span></div><p>{fanVisualCaption}</p><div className="visualization-speed"><strong>{fanVisualSpeed}<span>%</span></strong><div><i style={{ width: `${fanVisualSpeed}%` }} /></div></div></div></article>
         <article className="output-visualization-card motor-card"><div className="visualization-motion-area"><span className={`visualization-device motor ${motorVisualActive ? "active" : ""}`} style={{ "--spin-duration": `${Math.max(.28, 1.1 - motorVisualSpeed / 130)}s`, "--vibration-distance": `${.6 + motorVisualSpeed / 100 * 1.5}px` } as React.CSSProperties}><Icon name="motor" size={108}/></span><span className={`visualization-led ${motorVisualActive ? "active" : ""}`} /></div><div className="visualization-copy"><div><h3>Motor getar</h3><span className={`visualization-state ${actualFeedbackAvailable ? "actual" : "target"}`}>{actualFeedbackAvailable ? "Aktual" : "Preview target"}</span></div><p>{motorVisualCaption}</p><div className="visualization-speed"><strong>{motorVisualSpeed}<span>%</span></strong><div><i style={{ width: `${motorVisualSpeed}%` }} /></div></div></div></article>
       </div>
-      {!actualFeedbackAvailable && !demoMode && <p className="visualization-note">Animasi menunjukkan target konfigurasi. Gerakan fisik belum dikonfirmasi ESP32; feedback aktual tampil setelah applied_config_revision diperbarui.</p>}
+      {!actualFeedbackAvailable && !demoMode && <p className="visualization-note">Animasi menunjukkan target konfigurasi. Gerakan fisik belum dikonfirmasi ESP8266; feedback aktual tampil setelah applied_config_revision diperbarui.</p>}
     </section>
 
     <section className="actuator-section">
@@ -158,7 +143,7 @@ export default function ControlPage() {
         </article>
       </div>
     </section>
-    <section className="save-control-bar"><div><strong>{acknowledged ? "ESP32 sudah menerapkan konfigurasi" : "Konfigurasi belum dikonfirmasi perangkat"}</strong><span>{demoMode ? "Mode simulasi tidak mengirim perintah ke hardware." : "Status diterapkan menunggu ESP32 memperbarui applied_config_revision."}</span></div><button type="button" className="primary-button" onClick={save} disabled={!isAdmin || saving || !loaded || Boolean(loadError)}>{saving ? "Menyimpan…" : "Simpan konfigurasi"}</button></section>
+    <section className="save-control-bar"><div><strong>{acknowledged ? "ESP8266 sudah menerapkan konfigurasi" : "Konfigurasi belum dikonfirmasi perangkat"}</strong><span>{demoMode ? "Mode simulasi tidak mengirim perintah ke hardware." : "Status diterapkan menunggu ESP8266 memperbarui applied_config_revision."}</span></div><button type="button" className="primary-button" onClick={save} disabled={!isAdmin || saving || !loaded || Boolean(loadError)}>{saving ? "Menyimpan…" : "Simpan konfigurasi"}</button></section>
     {notice && <div className="inline-notice" role="status">{notice}</div>}
   </AppShell>;
 }

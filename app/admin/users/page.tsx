@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell, useAppUser, type UserRole } from "@/app/components/app-shell";
 import { Icon } from "@/app/components/ui-icon";
-import { supabase } from "@/lib/supabase/client";
+import { firebaseAuth } from "@/lib/firebase/client";
 
 type ManagedUser = { id: string; email: string; role: UserRole | null; displayName: string; createdAt: string; lastSignInAt: string | null; suspended: boolean };
 type CreateRole = UserRole | "device";
@@ -28,17 +28,16 @@ export default function UsersAdminPage() {
   useEffect(() => { if (!demoMode && user?.role === "viewer") router.replace("/"); }, [demoMode, router, user]);
 
   const request = useCallback(async (method: "GET" | "POST" | "PATCH", body?: object) => {
-    if (!supabase) throw new Error("Supabase belum dikonfigurasi.");
-    const { data: { session } } = await supabase.auth.getSession();
-    if (!session?.access_token) throw new Error("Sesi berakhir. Silakan masuk kembali.");
-    const response = await fetch("/api/admin/users", { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
+    const account = firebaseAuth?.currentUser;
+    if (!account) throw new Error("Sesi berakhir. Silakan masuk kembali.");
+    const response = await fetch("/api/admin/users", { method, headers: { "Content-Type": "application/json", Authorization: `Bearer ${await account.getIdToken()}` }, ...(body ? { body: JSON.stringify(body) } : {}) });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Permintaan gagal.");
     return result;
   }, []);
 
   const loadUsers = useCallback(async () => {
-    if (demoMode) { setLoading(false); setError("Pengelolaan akun hanya tersedia saat Supabase tersambung di deployment."); return; }
+    if (demoMode) { setLoading(false); setError("Pengelolaan akun hanya tersedia saat Firebase tersambung."); return; }
     try {
       const result = await request("GET");
       const nextUsers = result.users as ManagedUser[];

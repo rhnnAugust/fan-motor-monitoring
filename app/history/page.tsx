@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AppShell, useAppUser } from "@/app/components/app-shell";
 import { Icon } from "@/app/components/ui-icon";
-import { supabase } from "@/lib/supabase/client";
+import { onValue, ref } from "firebase/database";
+import { firebaseDatabase } from "@/lib/firebase/client";
 
-type Sample = { id: number; sampled_at: string; temperature_c: number | null; humidity_pct: number | null; vibration_value: number | null; vibration_unit: string | null; fan_speed_pct: number; motor_speed_pct: number };
+type Sample = { id: number | string; sampled_at: string; temperature_c: number | null; humidity_pct: number | null; vibration_value: number | null; vibration_unit: string | null; fan_speed_pct: number; motor_speed_pct: number };
 type MetricKey = "temperature_c" | "humidity_pct" | "vibration_value" | "fan_speed_pct" | "motor_speed_pct";
 const metrics: { key: MetricKey; label: string; unit: string; color: string }[] = [
   { key: "temperature_c", label: "Suhu motor", unit: "°C", color: "#527a53" },
@@ -35,8 +36,8 @@ export default function HistoryPage() {
   const { demoMode } = useAppUser();
   const [samples, setSamples] = useState<Sample[]>([]);
   const [metricKey, setMetricKey] = useState<MetricKey>("temperature_c");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(!demoMode && Boolean(firebaseDatabase));
+  const [error, setError] = useState(!demoMode && !firebaseDatabase ? "Firebase belum dikonfigurasi." : "");
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const metric = metrics.find(item => item.key === metricKey) ?? metrics[0];
   const displayMetric = metric.key === "vibration_value" ? { ...metric, unit: samples.find(sample => sample.vibration_unit)?.vibration_unit ?? "" } : metric;
@@ -46,29 +47,25 @@ export default function HistoryPage() {
     return { min: Math.min(...values), max: Math.max(...values), average: values.reduce((sum, value) => sum + value, 0) / values.length };
   }, [samples, metricKey]);
 
-  const load = useCallback(async () => {
-    if (demoMode || !supabase) { setLoading(false); return; }
-    setError("");
-    const since = new Date(Date.now() - 30 * 60 * 1000).toISOString();
-    const { data, error: queryError } = await supabase.from("telemetry_history").select("id, sampled_at, temperature_c, humidity_pct, vibration_value, vibration_unit, fan_speed_pct, motor_speed_pct").eq("device_id", "motor-main").gte("sampled_at", since).order("sampled_at", { ascending: true }).limit(1000);
-    setLoading(false);
-    if (queryError) setError("Riwayat belum bisa dimuat. Periksa migration telemetry_history dan izin aksesnya.");
-    else { setSamples((data ?? []) as Sample[]); setUpdatedAt(new Date()); }
-  }, [demoMode]);
-
   useEffect(() => {
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- performs the initial telemetry query after mount.
-    void load();
-    const timer = window.setInterval(() => { void load(); }, 15000);
-    return () => window.clearInterval(timer);
-  }, [load]);
+    if (demoMode || !firebaseDatabase) return;
+    const unsubscribe = onValue(ref(firebaseDatabase, "telemetry"), snapshot => {
+      const raw = snapshot.val() as Record<string, Omit<Sample, "id">> | null;
+      const cutoff = Date.now() - 30 * 60 * 1000;
+      const next = Object.entries(raw ?? {}).map(([id, sample]) => ({ ...sample, id }))
+        .filter(sample => Number.isFinite(Date.parse(sample.sampled_at)) && Date.parse(sample.sampled_at) >= cutoff)
+        .sort((a, b) => Date.parse(a.sampled_at) - Date.parse(b.sampled_at)).slice(-1000);
+      setSamples(next); setUpdatedAt(new Date()); setError(""); setLoading(false);
+    }, () => { setError("Riwayat belum bisa dimuat. Periksa Firebase Database Rules."); setLoading(false); });
+    return () => unsubscribe();
+  }, [demoMode]);
 
   return <AppShell title="Riwayat sensor" subtitle="Sampel telemetri yang diterima dalam 30 menit terakhir.">
     {demoMode && <div className="read-only-note">Mode demo tidak memiliki data riwayat perangkat.</div>}
     <section className="history-panel">
-      <div className="history-panel-head"><div><h2>Tren telemetri</h2><p>{updatedAt ? `Diperbarui ${updatedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "Data otomatis diperbarui setiap 15 detik"}</p></div><button type="button" className="quiet-button" onClick={() => { setLoading(true); void load(); }} disabled={loading}>{loading ? "Memuat…" : "Muat ulang"}</button></div>
+      <div className="history-panel-head"><div><h2>Tren telemetri</h2><p>{updatedAt ? `Diperbarui ${updatedAt.toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}` : "Menunggu pembaruan realtime"}</p></div></div>
       <div className="history-metric-tabs" role="group" aria-label="Pilih sensor untuk grafik">{metrics.map(item => <button key={item.key} type="button" className={metricKey === item.key ? "active" : ""} onClick={() => setMetricKey(item.key)} aria-pressed={metricKey === item.key}>{item.label}</button>)}</div>
-      {error ? <div className="history-empty-chart error" role="alert"><p>{error}</p><button type="button" className="quiet-button" onClick={() => { setLoading(true); void load(); }}>Coba lagi</button></div> : loading ? <div className="history-skeleton" aria-label="Memuat grafik"><i/><b/><span/></div> : samples.length < 2 ? <div className="history-empty-chart"><div><strong>Belum ada cukup riwayat</strong><p>Grafik akan terisi setelah ESP32 mengirim setidaknya dua sampel ke telemetry_history.</p></div></div> : <HistoryChart samples={samples} metric={displayMetric} />}
+      {error ? <div className="history-empty-chart error" role="alert"><p>{error}</p></div> : loading ? <div className="history-skeleton" aria-label="Memuat grafik"><i/><b/><span/></div> : samples.length < 2 ? <div className="history-empty-chart"><div><strong>Belum ada cukup riwayat</strong><p>Grafik akan terisi setelah ESP8266 mengirim setidaknya dua sampel ke jalur telemetry Firebase.</p></div></div> : <HistoryChart samples={samples} metric={displayMetric} />}
     </section>
     <section className="history-stat-grid" aria-label="Ringkasan nilai">
       <article><span>SAMPEL</span><strong>{samples.length}</strong><small>Dalam 30 menit</small></article>

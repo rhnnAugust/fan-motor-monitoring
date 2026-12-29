@@ -5,7 +5,8 @@ import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Icon, type IconName } from "@/app/components/ui-icon";
 import { useSessionState } from "@/app/components/session-provider";
-import { supabase } from "@/lib/supabase/client";
+import { signOut as firebaseSignOut } from "firebase/auth";
+import { firebaseAuth, firebaseConfigured } from "@/lib/firebase/client";
 
 export type UserRole = "admin" | "viewer";
 export type AppUser = { id: string; role: UserRole; displayName: string; email: string };
@@ -34,11 +35,11 @@ export function AppShell({ title, subtitle, children }: { title: string; subtitl
   }, [loading]);
 
   useEffect(() => {
-    if (!loading && !user && !demoMode) router.replace(supabase ? "/login" : "/login?error=configuration");
+    if (!loading && !user && !demoMode) router.replace(firebaseConfigured ? "/login" : "/login?error=configuration");
   }, [demoMode, loading, router, user]);
 
   async function signOut() {
-    if (!demoMode && supabase) await supabase.auth.signOut();
+    if (!demoMode && firebaseAuth) await firebaseSignOut(firebaseAuth);
     router.replace("/login");
   }
 

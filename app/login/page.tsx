@@ -3,7 +3,8 @@
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { Icon } from "@/app/components/ui-icon";
-import { supabase } from "@/lib/supabase/client";
+import { signInWithEmailAndPassword, signOut, getIdTokenResult } from "firebase/auth";
+import { firebaseAuth, firebaseConfigured } from "@/lib/firebase/client";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -15,18 +16,22 @@ export default function LoginPage() {
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault(); setError("");
-    if (!supabase) { setError("Koneksi login belum tersedia. Hubungi admin sistem."); return; }
+    if (!firebaseAuth) { setError("Koneksi Firebase belum tersedia. Hubungi admin sistem."); return; }
     setPending(true);
     try {
-      const { data, error: signInError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
-      if (signInError || !data.user) { setError("Email atau password tidak cocok. Periksa kembali lalu coba lagi."); return; }
-      const { data: profile, error: profileError } = await supabase.from("profiles").select("role").eq("user_id", data.user.id).single();
-      if (profileError || (profile?.role !== "admin" && profile?.role !== "viewer")) {
-        await supabase.auth.signOut(); setError("Akun ini belum memiliki akses. Hubungi admin perangkat."); return;
+      const credential = await signInWithEmailAndPassword(firebaseAuth, email.trim(), password);
+      let token = await getIdTokenResult(credential.user, true);
+      if (token.claims.role !== "admin" && token.claims.role !== "viewer") {
+        const bootstrap = await fetch("/api/auth/bootstrap", { method: "POST", headers: { Authorization: `Bearer ${token.token}` } });
+        if (bootstrap.ok) token = await getIdTokenResult(credential.user, true);
+      }
+      if (token.claims.role !== "admin" && token.claims.role !== "viewer") {
+        await signOut(firebaseAuth); setError("Akun Firebase berhasil masuk, tetapi role belum diatur. Admin perlu menyelesaikan bootstrap Firebase."); return;
       }
       router.replace("/");
-    } catch {
-      setError("Layanan login tidak merespons. Periksa koneksi lalu coba lagi.");
+    } catch (cause) {
+      const code = cause && typeof cause === "object" && "code" in cause ? String(cause.code) : "";
+      setError(code.includes("invalid-credential") || code.includes("user-not-found") || code.includes("wrong-password") ? "Email atau password tidak cocok. Periksa kembali lalu coba lagi." : "Layanan login tidak merespons. Periksa koneksi lalu coba lagi.");
     } finally { setPending(false); }
   }
 
@@ -43,7 +48,7 @@ export default function LoginPage() {
         <button type="submit" className="login-simple-submit" disabled={pending}>{pending ? <><span className="login-spinner" aria-hidden="true"/>Memeriksa akun…</> : "Masuk"}</button>
       </form>
       <p className="login-simple-foot">Belum punya akun? Minta admin membuat akses untukmu.</p>
-      {!supabase && <p className="login-simple-config">Koneksi Supabase belum dikonfigurasi.</p>}
+      {!firebaseConfigured && <p className="login-simple-config">Koneksi Firebase belum dikonfigurasi.</p>}
     </section>
     <footer className="login-simple-footer"><span>ROTOR CONSOLE</span><span>AKSES PERANGKAT TERBATAS</span></footer>
   </main>;

@@ -1,0 +1,22 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "device": {
+      "config": {
+        ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'viewer' || auth.token.role === 'device')",
+        ".write": "auth != null && auth.token.role === 'admin'"
+      },
+      "state": {
+        ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'viewer')",
+        ".write": "auth != null && auth.token.role === 'device'"
+      }
+    },
+    "telemetry": {
+      ".read": "auth != null && (auth.token.role === 'admin' || auth.token.role === 'viewer')",
+      "$sample": {
+        ".write": "auth != null && auth.token.role === 'device'"
+      }
+    }
+  }
+}
