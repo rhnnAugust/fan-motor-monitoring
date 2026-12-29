@@ -32,6 +32,6 @@ Mode demo hanya simulasi; ia tidak mengubah Firebase atau hardware.
 - Peran disimpan sebagai Firebase Auth custom claim `role` (`admin`, `viewer`, `device`).
 - ESP8266 melakukan Firebase Auth REST dan Realtime Database REST setiap 10 detik. Saat offline, output hardware bertahan pada nilai terakhir.
 
-Bridge `firmware/esp8266/RotorDevice.ino` masih mengendalikan motor melalui Nano. Kontrol kipas di dashboard hanya ON/OFF; kipas belum dapat digerakkan sampai pin/driver fan ditentukan di hardware. Sensor kelembapan tidak digunakan. Nano belum mengirim data getaran terkalibrasi. Isi Wi-Fi, Firebase web API key, akun device, dan password di sketch sebelum upload; jangan commit kredensial pribadi.
+Bridge `firmware/esp8266/RotorDevice.ino` menghubungkan Wemos ke Firebase dan mengendalikan motor serta kipas ON/OFF melalui Nano. Program Nano yang cocok ada di `firmware/arduino-nano/NanoTUBES.ino`. Kipas menggunakan keluaran Nano D12 melalui relay/MOSFET driver; jangan hubungkan motor kipas langsung ke pin Nano. Kelembapan tidak dikirim atau ditampilkan; AHT10/AHT20 tetap menjadi sumber suhu. Nilai getaran masih indikator mentah, belum terkalibrasi. Isi Wi-Fi, Firebase web API key, akun device, dan password di sketch sebelum upload; jangan commit kredensial pribadi.
 
 Supabase migrations dan sketch Nano lama dipertahankan sebagai arsip transisi. Aplikasi web aktif menggunakan Firebase.

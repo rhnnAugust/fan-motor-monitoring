@@ -1,8 +1,7 @@
 /*
   Firebase bridge for Wemos D1 mini / ESP8266 + MAX485.
   Needs ESP8266 core, ArduinoJson 7, and LittleFS CA store (/certs.idx,/certs.ar).
-  Nano line protocol: receive PWM=<0..255>; send TEMP=<C>;VIB=<m/s2>;PWM=<0..255>.
-  Fan is on/off in the dashboard but stays off until a fan driver and output pin are defined.
+  Nano line protocol: receive PWM=<0..255>;FAN=<0|1>; send TEMP=<C>;VIB=<m/s2>;PWM=<0..255>;FAN=<0|1>.
 */
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
@@ -30,7 +29,7 @@ String idToken, refreshToken;
 unsigned long lastCloud = 0, lastTokenRefresh = 0;
 float temperatureC = NAN, vibration = NAN;
 int motorPwm = 0, motorSpeedPct = 0;
-bool motorOn = false;
+bool motorOn = false, fanOn = false;
 unsigned long revisionApplied = 0;
 
 bool httpRequest(const char* method, const String& url, const String& body, String& response, bool form = false) {
@@ -48,6 +47,19 @@ bool httpRequest(const char* method, const String& url, const String& body, Stri
 }
 
 String dbUrl(const String& path) { return String(FIREBASE_DATABASE_URL) + path + ".json?auth=" + idToken; }
+
+float readFloatField(const String& line, const char* key) {
+  const String marker(key);
+  int start = line.indexOf(marker);
+  if (start < 0) return NAN;
+  start += marker.length();
+  int end = line.indexOf(';', start);
+  if (end < 0) end = line.length();
+  String value = line.substring(start, end);
+  value.trim();
+  if (value.equalsIgnoreCase("nan") || value.length() == 0) return NAN;
+  return value.toFloat();
+}
 
 bool loginDevice() {
   String url = String("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=") + FIREBASE_WEB_API_KEY;
@@ -69,15 +81,23 @@ bool renewDeviceToken() {
   lastTokenRefresh = millis(); return idToken.length() > 0;
 }
 
-void sendPwmToNano(int pwm) {
+void sendCommandToNano(int pwm, bool fanEnabled) {
   digitalWrite(RS485_DE, HIGH); delay(3);
-  rs485.print("PWM="); rs485.println(constrain(pwm, 0, 255)); rs485.flush();
+  rs485.print("PWM="); rs485.print(constrain(pwm, 0, 255));
+  rs485.print(";FAN="); rs485.println(fanEnabled ? 1 : 0); rs485.flush();
   delay(3); digitalWrite(RS485_DE, LOW);
   String line = rs485.readStringUntil('\n'); line.trim();
   if (!line.length()) return;
-  int p = line.indexOf("TEMP="); if (p >= 0) temperatureC = line.substring(p + 5).toFloat();
-  p = line.indexOf("VIB="); if (p >= 0) vibration = line.substring(p + 4).toFloat();
-  p = line.indexOf("PWM="); if (p >= 0) motorPwm = line.substring(p + 4).toInt();
+  float parsedTemperature = readFloatField(line, "TEMP=");
+  float parsedVibration = readFloatField(line, "VIB=");
+  int p = line.indexOf("PWM=");
+  int fanField = line.indexOf("FAN=");
+  if (!isnan(parsedTemperature)) temperatureC = parsedTemperature;
+  else if (line.indexOf("TEMP=") >= 0) temperatureC = NAN;
+  if (!isnan(parsedVibration)) vibration = parsedVibration;
+  else if (line.indexOf("VIB=") >= 0) vibration = NAN;
+  if (p >= 0) motorPwm = line.substring(p + 4).toInt();
+  if (fanField >= 0) fanOn = line.substring(fanField + 4).toInt() == 1;
 }
 
 String utcTimestamp() {
@@ -99,15 +119,15 @@ void cloudCycle() {
   if (!readConfig(configDoc)) return;
   JsonObject config = configDoc.as<JsonObject>();
   bool motorEnabled = config["motor_enabled"] | false;
+  bool fanEnabled = config["fan_enabled"] | false;
   int targetMotor = motorEnabled ? (config["manual_motor_speed_pct"] | 0) : 0;
-  // Hardware design currently maps only the motor PWM to the Nano.
-  sendPwmToNano(motorEnabled ? map(targetMotor, 0, 100, 0, 255) : 0);
+  sendCommandToNano(motorEnabled ? map(targetMotor, 0, 100, 0, 255) : 0, fanEnabled);
   motorOn = motorPwm > 0; motorSpeedPct = map(motorPwm, 0, 255, 0, 100);
   revisionApplied = config["revision"] | 0;
 
   JsonDocument state;
   state["device_id"] = "motor-main"; state["motor_on"] = motorOn; state["motor_speed_pct"] = motorSpeedPct;
-  state["fan_on"] = false;
+  state["fan_on"] = fanOn;
   if (isnan(temperatureC)) state["temperature_c"] = nullptr; else state["temperature_c"] = temperatureC;
   if (isnan(vibration)) state["vibration_value"] = nullptr; else state["vibration_value"] = vibration;
   state["vibration_unit"] = "m/s2_indicator"; state["applied_config_revision"] = revisionApplied;
